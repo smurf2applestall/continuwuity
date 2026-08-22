@@ -1,0 +1,1 @@
+Fixed malformed bundled thread latest events and empty forward relation pagination, which could leave Matrix clients stuck loading or showing stale thread replies.

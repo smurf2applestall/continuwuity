@@ -21,6 +21,16 @@ use ruma::{
 
 use crate::{Ruma, client::is_ignored_pdu};
 
+fn default_relation_start(dir: Direction) -> PduCount {
+	match dir {
+		// The relation index currently stores only normal PDU counts. PduCount::min()
+		// is a backfilled count whose unsigned representation sorts after every
+		// normal count, so using it as a forward seek key returns an empty page.
+		| Direction::Forward => PduCount::Normal(0),
+		| Direction::Backward => PduCount::max(),
+	}
+}
+
 /// # `GET /_matrix/client/r0/rooms/{roomId}/relations/{eventId}/{relType}/{eventType}`
 pub(crate) async fn get_relating_events_with_rel_type_and_event_type_route(
 	State(services): State<crate::State>,
@@ -133,10 +143,7 @@ async fn paginate_relations_with_filter(
 	let start: PduCount = from
 		.map(str::parse)
 		.transpose()?
-		.unwrap_or_else(|| match dir {
-			| Direction::Forward => PduCount::min(),
-			| Direction::Backward => PduCount::max(),
-		});
+		.unwrap_or_else(|| default_relation_start(dir));
 
 	let to: Option<PduCount> = to.map(str::parse).transpose()?;
 
@@ -237,5 +244,16 @@ async fn ignored_filter<Pdu: Event + Send + Sync>(
 		None
 	} else {
 		Some(item)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	#[test]
+	fn default_forward_relation_cursor_starts_before_normal_pdus() {
+		assert_eq!(
+			super::default_relation_start(super::Direction::Forward),
+			super::PduCount::Normal(0),
+		);
 	}
 }

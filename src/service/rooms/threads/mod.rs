@@ -12,8 +12,10 @@ use conduwuit_database::{Deserialized, Map};
 use futures::{Stream, StreamExt};
 use ruma::{
 	CanonicalJsonValue, EventId, OwnedUserId, RoomId, UserId,
-	api::client::threads::get_threads::v1::IncludeThreads, events::relation::BundledThread,
-	serde::Raw, uint,
+	api::client::threads::get_threads::v1::IncludeThreads,
+	events::{AnySyncMessageLikeEvent, AnySyncTimelineEvent, relation::BundledThread},
+	serde::Raw,
+	uint,
 };
 use serde_json::json;
 
@@ -27,6 +29,11 @@ pub struct Service {
 struct Services {
 	short: Dep<rooms::short::Service>,
 	timeline: Dep<rooms::timeline::Service>,
+}
+
+fn bundled_thread_latest_event<E: Event>(event: &E) -> Raw<AnySyncMessageLikeEvent> {
+	let event: Raw<AnySyncTimelineEvent> = event.to_format();
+	Raw::from_json(event.json().to_owned())
 }
 
 pub(super) struct Data {
@@ -90,7 +97,7 @@ impl Service {
 				}) {
 				// Thread already existed
 				relations.count = relations.count.saturating_add(uint!(1));
-				relations.latest_event = Raw::from_json(event.content().to_owned());
+				relations.latest_event = bundled_thread_latest_event(event);
 
 				let content = serde_json::to_value(relations).expect("to_value always works");
 
@@ -102,11 +109,8 @@ impl Service {
 				);
 			} else {
 				// New thread
-				let relations = BundledThread::new(
-					Raw::from_json(event.content().to_owned()),
-					uint!(1),
-					true,
-				);
+				let relations =
+					BundledThread::new(bundled_thread_latest_event(event), uint!(1), true);
 
 				let content = serde_json::to_value(relations).expect("to_value always works");
 
@@ -190,5 +194,44 @@ impl Service {
 
 	pub(super) async fn get_participants(&self, root_id: &RawPduId) -> Result<Vec<OwnedUserId>> {
 		self.db.threadid_userids.get(root_id).await.deserialized()
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use conduwuit_core::pdu::{EventHash, PduEvent};
+	use ruma::{UInt, events::TimelineEventType, owned_event_id, owned_room_id, owned_user_id};
+	use serde_json::{Value as JsonValue, json, value::to_raw_value};
+
+	fn create_test_pdu() -> PduEvent {
+		PduEvent {
+			event_id: owned_event_id!("$thread_reply:example.com"),
+			room_id: Some(owned_room_id!("!thread:example.com")),
+			sender: owned_user_id!("@alice:example.com"),
+			origin_server_ts: UInt::try_from(1_234_567_890_u64).unwrap(),
+			kind: TimelineEventType::RoomMessage,
+			content: to_raw_value(&json!({"msgtype": "m.text", "body": "reply"})).unwrap(),
+			state_key: None,
+			prev_events: vec![],
+			depth: UInt::from(1_u32),
+			auth_events: vec![],
+			redacts: None,
+			unsigned: None,
+			hashes: EventHash { sha256: "test_hash".to_owned() },
+			signatures: None,
+			origin: None,
+		}
+	}
+
+	#[test]
+	fn bundled_thread_latest_event_serializes_the_full_event() {
+		let raw = super::bundled_thread_latest_event(&create_test_pdu());
+		let event: JsonValue = serde_json::from_str(raw.json().get()).unwrap();
+
+		assert_eq!(event["event_id"], "$thread_reply:example.com");
+		assert_eq!(event["sender"], "@alice:example.com");
+		assert_eq!(event["type"], "m.room.message");
+		assert_eq!(event["origin_server_ts"], 1_234_567_890_u64);
+		assert_eq!(event["content"]["body"], "reply");
 	}
 }
