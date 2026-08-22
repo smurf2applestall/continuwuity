@@ -1,0 +1,64 @@
+name: Build reviewed ARM64 thread-fix image
+
+on:
+  push:
+    branches:
+      - ci/build-thread-fix
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+
+    steps:
+      - name: Check out reviewed source commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: 4542f32cf2e46dadd17e0447cb40911e01d7e79d
+          fetch-depth: 1
+
+      - name: Record reproducible source timestamp
+        id: source
+        shell: bash
+        run: echo "epoch=$(git show -s --format=%ct HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4
+
+      - name: Build native ARM64 Docker archive
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/arm64
+          push: false
+          tags: local/continuwuity:26.7.3-thread-fix-4542f32cf
+          outputs: type=docker,dest=${{ runner.temp }}/continuwuity-26.7.3-thread-fix-4542f32cf-arm64.tar
+          build-args: |
+            RUST_VERSION=1.97.1
+            GIT_COMMIT_HASH=4542f32cf2e46dadd17e0447cb40911e01d7e79d
+            GIT_COMMIT_HASH_SHORT=4542f32cf
+            GIT_REMOTE_URL=https://github.com/smurf2applestall/continuwuity
+            GIT_REMOTE_COMMIT_URL=https://github.com/smurf2applestall/continuwuity/commit/4542f32cf2e46dadd17e0447cb40911e01d7e79d
+            CONTINUWUITY_VERSION_EXTRA=-thread-fix-4542f32cf
+            CARGO_INCREMENTAL=0
+            TARGET_CPU=
+            RUST_PROFILE=release
+            CARGO_FEATURES=default
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+        env:
+          SOURCE_DATE_EPOCH: ${{ steps.source.outputs.epoch }}
+
+      - name: Upload Docker archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: continuwuity-26.7.3-thread-fix-4542f32cf-linux-arm64
+          path: ${{ runner.temp }}/continuwuity-26.7.3-thread-fix-4542f32cf-arm64.tar
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
